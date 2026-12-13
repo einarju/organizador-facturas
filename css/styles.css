@@ -147,3 +147,4 @@ table.movs code.folder { font-size: 0.8rem; white-space: nowrap; }
 .docs .doc-name { font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
 .docs .doc-meta { font-size: 0.82rem; }
 .docs select { flex: 1 1 260px; max-width: 100%; font-size: 0.82rem; }
+.docs .doc-missing { font-size: 0.82rem; font-weight: 600; color: var(--warn); }

@@ -10,9 +10,11 @@ Family tool, hosted on GitHub Pages. Static site, no server, no build step:
    against the bank's own summary (deposits, withdrawals, final balance).
 3. Review the table (type DC/TR/CH and short name are editable), then
    **Crear Excel, .bat y carpetas**.
-4. Drop **facturas** (CFDI PDF or XML) and **BancaNet receipts**. Each one gets a suggested
+4. Drop **facturas** (both files of each CFDI: PDF **and** XML) and **BancaNet receipts**. Each one gets a suggested
    folder: receipts by AUT number, facturas by amount (+ date and name). No match goes to
-   `SIN MOVIMIENTO` and to its own Excel sheet. The same factura twice is skipped.
+   `SIN MOVIMIENTO` and to its own Excel sheet. PDF and XML are paired by folio fiscal (or file name)
+   and always share the folder; a factura missing one of them is flagged, and can be completed later.
+   The same file twice is skipped.
 5. Download everything as a ZIP.
 
 ## Folder name rule

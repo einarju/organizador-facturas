@@ -13,8 +13,17 @@ const looseMoney = (s) => {
 const near = (a, b) => Math.abs(a - b) < 0.005;
 const FORMAS = { "01": "Efectivo", "02": "Cheque nominativo", "03": "Transferencia", "04": "Tarjeta de crédito", "28": "Tarjeta de débito", "99": "Por definir" };
 
+const UUID_RE = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i;
+
 export async function readDocument(file) {
-  const base = { archivo: file.name, file };
+  const doc = await readFields(file);
+  // A PDF whose text hides the folio fiscal often has it in the file name.
+  if (!doc.uuid && doc.tipo !== "comprobante") doc.uuid = (file.name.match(UUID_RE) || [""])[0].toUpperCase();
+  return doc;
+}
+
+async function readFields(file) {
+  const base = { archivo: file.name, file, formato: (file.name.match(/\.(pdf|xml)$/i) || ["", ""])[1].toLowerCase() };
   try {
     if (/\.xml$/i.test(file.name)) return { ...base, ...parseXml(await file.text()) };
     if (/\.pdf$/i.test(file.name)) {
@@ -80,6 +89,50 @@ function dmyToIso(s) {
   if (!s) return "";
   const [d, m, y] = s.split("/");
   return `${y}-${m}-${d}`;
+}
+
+// ---------- PDF + XML pairs ----------
+// Every factura comes as two files (PDF and XML) with the same folio fiscal.
+
+/** Same folio fiscal AND same format = the same file twice. PDF + XML is a pair, not a duplicate. */
+export function isDuplicate(doc, docs) {
+  return !!doc.uuid && docs.some((d) => d !== doc && !d.duplicada && d.uuid === doc.uuid && d.formato === doc.formato);
+}
+
+/** Group the files of each document: by folio fiscal, or by file name when one of them has no folio. */
+export function groupDocs(docs) {
+  const groups = [];
+  // Files with a folio go first, so pairing does not depend on the upload order.
+  for (const d of [...docs].sort((a, b) => !!b.uuid - !!a.uuid)) {
+    const g = d.duplicada ? null
+      : groups.find((g) => !g[0].duplicada && d.uuid && g.some((o) => o.uuid === d.uuid))
+      || groups.find((g) => !g[0].duplicada && sameName(d, g));
+    if (g) g.push(d);
+    else groups.push([d]);
+  }
+  for (const g of groups) g.sort((a, b) => a.formato.localeCompare(b.formato)); // PDF, then XML
+  const first = (g) => Math.min(...g.map((d) => docs.indexOf(d)));
+  return groups.sort((a, b) => first(a) - first(b));
+}
+
+function sameName(d, g) {
+  return g.every((o) =>
+    o.formato !== d.formato && stem(o.archivo) === stem(d.archivo)
+    && !(o.uuid && d.uuid)
+    && !(o.tipo !== d.tipo && o.tipo !== "otro" && d.tipo !== "otro"));
+}
+// "Factura 12 (1).pdf" and "factura 12.xml" are the same document.
+const stem = (name) => name.replace(/\.[^.]+$/, "").replace(/\s*\(\d+\)$/, "").trim().toLowerCase();
+
+/** The file with the best data: the XML is exact, the PDF is read from text. */
+export function mainDoc(group) {
+  return group.find((d) => d.tipo === "factura" && d.formato === "xml") || group.find((d) => d.tipo !== "otro") || group[0];
+}
+
+/** "PDF" / "XML" if a factura lacks that file, "" if complete. Bank receipts only exist as PDF. */
+export function missingFormat(group) {
+  if (group[0].duplicada || mainDoc(group).tipo !== "factura") return "";
+  return ["pdf", "xml"].filter((f) => !group.some((d) => d.formato === f)).join().toUpperCase();
 }
 
 /**
