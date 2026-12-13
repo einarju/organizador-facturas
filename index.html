@@ -77,11 +77,11 @@
       <div class="step-head"><span class="num">4</span><h2>Facturas y comprobantes</h2></div>
       <div class="drop" data-slot="facturas" tabindex="0" role="button" aria-label="Subir facturas">
         <p class="drop-title">Arrastra aquí las facturas y comprobantes</p>
-        <p class="muted">puedes soltar varios a la vez (PDF o XML)</p>
+        <p class="muted">de cada factura sube los dos archivos: <b>PDF y XML</b>. Puedes soltar todos a la vez.</p>
         <input type="file" accept=".pdf,.xml" multiple hidden>
       </div>
       <div id="docs-wrap" hidden>
-        <p class="muted small">Revisa a qué carpeta va cada uno. Las que no coinciden con ningún movimiento van a <b>SIN MOVIMIENTO</b> y a su propia hoja del Excel.</p>
+        <p class="muted small">El PDF y el XML de cada factura van juntos a la misma carpeta. Revisa a qué carpeta va cada una. Las que no coinciden con ningún movimiento van a <b>SIN MOVIMIENTO</b> y a su propia hoja del Excel.</p>
         <ul id="docs-list" class="docs"></ul>
         <div class="row actions">
           <button id="btn-guardar" class="btn primary">Guardar en sus carpetas</button>
@@ -98,7 +98,7 @@
     </section>
   </main>
 
-  <footer class="wrap foot muted">Hecho para la familia · v0.2.1</footer>
+  <footer class="wrap foot muted">Hecho para la familia · v0.2.2</footer>
   <div id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

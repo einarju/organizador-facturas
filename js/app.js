@@ -1,7 +1,7 @@
 import { Workspace, canUseFolders, ESTADO_DIR, SIN_MOV_DIR, safeName } from "./workspace.js";
 import { readPdfLines } from "./pdftext.js";
 import { parseBanamex, folderNames, cleanNameInput } from "./estado.js";
-import { readDocument, matchDocument } from "./facturas.js";
+import { readDocument, matchDocument, isDuplicate, groupDocs, mainDoc, missingFormat } from "./facturas.js";
 import { buildExcel, buildBat } from "./pipeline.js";
 
 const ws = new Workspace();
@@ -14,7 +14,6 @@ const state = {
   names: [],        // folder name per movement (fixed once created)
   pending: [],      // documents waiting to be saved
   saved: [],        // documents already saved
-  uuids: new Set(), // to skip the same factura twice
 };
 
 // ---------- Step 1: job name + folder ----------
@@ -210,7 +209,9 @@ async function writeExcel() {
     names: state.names,
     cc: cc(),
     docsByFolder,
-    sinMov: state.saved.filter((d) => d.dest === SIN_MOV_DIR),
+    // one row per factura, with its PDF and XML together
+    sinMov: groupDocs(state.saved.filter((d) => d.dest === SIN_MOV_DIR))
+      .map((g) => ({ ...mainDoc(g), guardadoComo: g.map((d) => d.guardadoComo).join(", ") })),
   });
   await ws.save("", excelName(), blob, { overwrite: true });
 }
@@ -227,45 +228,71 @@ async function onFacturas(files) {
   for (const file of files) {
     setStatus($("#docs-status"), `Leyendo ${++n} de ${files.length}… (los PDF escaneados tardan unos segundos)`, "muted");
     const doc = await readDocument(file);
-    if (doc.uuid && state.uuids.has(doc.uuid)) {
-      doc.duplicada = true;
-      doc.dest = "";
-    } else {
-      if (doc.uuid) state.uuids.add(doc.uuid);
-      const idx = matchDocument(doc, state.estado.movs);
-      doc.dest = idx >= 0 ? state.names[idx] : SIN_MOV_DIR;
-    }
+    doc.duplicada = isDuplicate(doc, [...state.saved, ...state.pending]);
+    doc.dest = "";
     state.pending.push(doc);
   }
+  suggestFolders();
   renderDocs();
   setStatus($("#docs-status"), "", "muted");
+}
+
+const allGroups = () => groupDocs([...state.saved, ...state.pending]);
+
+/** PDF and XML of one factura always get the same folder, even if they are uploaded at different times. */
+function suggestFolders() {
+  for (const g of allGroups()) {
+    if (g[0].duplicada) continue;
+    const fixed = g.find(saved) || g.find((d) => d.manual);
+    let dest = fixed?.dest;
+    if (!fixed) {
+      const main = mainDoc(g);
+      const idx = [main, ...g].map((d) => matchDocument(d, state.estado.movs)).find((i) => i >= 0) ?? -1;
+      dest = idx >= 0 ? state.names[idx] : SIN_MOV_DIR;
+    }
+    for (const d of g) {
+      if (saved(d)) continue;
+      d.dest = dest;
+      d.manual = !!fixed?.manual;
+    }
+  }
 }
 
 function renderDocs() {
   const ul = $("#docs-list");
   ul.innerHTML = "";
-  const all = [...state.saved.map((d) => ({ d, saved: true })), ...state.pending.map((d) => ({ d, saved: false }))];
-  for (const { d, saved } of all) {
+  for (const g of allGroups()) {
+    const waiting = g.filter((d) => !saved(d));
     const li = document.createElement("li");
-    li.className = saved ? "saved" : d.duplicada ? "dup" : "";
+    li.className = !waiting.length ? "saved" : g[0].duplicada ? "dup" : "";
     const info = document.createElement("div");
     info.className = "doc-info";
-    const name = document.createElement("div");
-    name.className = "doc-name";
-    name.textContent = d.archivo;
+    for (const d of g) {
+      const name = document.createElement("div");
+      name.className = "doc-name";
+      name.textContent = (saved(d) ? "✓ " : "") + d.archivo;
+      info.append(name);
+    }
     const meta = document.createElement("div");
     meta.className = "doc-meta muted";
-    meta.textContent = describe(d);
-    info.append(name, meta);
+    meta.textContent = waiting.length ? describe(mainDoc(g)) : `✓ Guardado en ${g[0].dest}`;
+    info.append(meta);
+    const falta = missingFormat(g);
+    if (falta) {
+      const warn = document.createElement("div");
+      warn.className = "doc-missing";
+      warn.textContent = `⚠ Falta el ${falta} de esta factura`;
+      info.append(warn);
+    }
 
     const sel = document.createElement("select");
     sel.setAttribute("aria-label", "Carpeta destino");
     sel.add(new Option("No guardar", ""));
     sel.add(new Option(SIN_MOV_DIR, SIN_MOV_DIR));
     state.names.forEach((n) => sel.add(new Option(n, n)));
-    sel.value = d.dest;
-    sel.disabled = saved;
-    sel.addEventListener("change", () => (d.dest = sel.value));
+    sel.value = (waiting[0] || g[0]).dest;
+    sel.disabled = !waiting.length;
+    sel.addEventListener("change", () => waiting.forEach((d) => { d.dest = sel.value; d.manual = true; }));
     li.append(info, sel);
     ul.appendChild(li);
   }
@@ -273,8 +300,7 @@ function renderDocs() {
 }
 
 function describe(d) {
-  if (saved(d)) return `✓ Guardado en ${d.dest}`;
-  if (d.duplicada) return "Duplicada: esta factura ya está en la lista";
+  if (d.duplicada) return `Duplicada: el ${d.formato.toUpperCase()} de esta factura ya está en la lista`;
   if (d.tipo === "comprobante") return `Comprobante de transferencia · ${d.emisor || "?"} · ${num(d.importe)} · aut. ${d.aut || "?"}${d.ocr ? " · leído como imagen, revisa la carpeta" : ""}`;
   if (d.tipo === "factura") return `Factura · ${d.emisor || "?"} · ${num(d.importe)} · ${d.fecha || ""}${d.formaPago ? " · " + d.formaPago : ""}`;
   return "No se reconoció el documento: elige la carpeta a mano";
@@ -296,8 +322,9 @@ $("#btn-guardar").addEventListener("click", async () => {
     }
     await writeExcel();
     renderDocs();
-    const sin = state.saved.filter((d) => d.dest === SIN_MOV_DIR).length;
-    setStatus($("#docs-status"), `✓ ${n} documentos guardados. El Excel ya incluye los documentos${sin ? ` y ${sin} sin movimiento en su propia hoja` : ""}.`, "ok");
+    const sin = groupDocs(state.saved.filter((d) => d.dest === SIN_MOV_DIR)).length;
+    const faltan = allGroups().filter(missingFormat).length;
+    setStatus($("#docs-status"), `✓ ${n} archivos guardados. El Excel ya incluye los documentos${sin ? ` y ${sin} sin movimiento en su propia hoja` : ""}.${faltan ? ` ⚠ Facturas sin su PDF o XML: ${faltan}. Súbelo aquí y se guarda en la misma carpeta.` : ""}`, faltan ? "warn" : "ok");
     updateZip();
   } catch (err) {
     console.error(err);
